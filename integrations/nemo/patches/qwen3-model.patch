@@ -1,0 +1,110 @@
+diff --git a/nemo_automodel/components/models/qwen3_moe/model.py b/nemo_automodel/components/models/qwen3_moe/model.py
+--- a/nemo_automodel/components/models/qwen3_moe/model.py
++++ b/nemo_automodel/components/models/qwen3_moe/model.py
+@@ -28,6 +28,11 @@ from nemo_automodel.components.models.common.hf_checkpointing_mixin import HFCh
+ from nemo_automodel.components.models.common.utils import cast_model_to_dtype, compute_lm_head_logits
+ from nemo_automodel.components.models.gpt_oss.rope_utils import RotaryEmbedding, position_ids_to_freqs_cis
+ from nemo_automodel.components.models.qwen3_moe.layers import Qwen3MoeAttention
++from nemo_automodel.components.models.qwen3_moe.packed_experts import (
++    Qwen3FrozenInt4ExpertsConfig,
++    build_qwen3_moe,
++    normalize_qwen3_frozen_int4_config,
++)
+ from nemo_automodel.components.models.qwen3_moe.state_dict_adapter import Qwen3MoeStateDictAdapter
+ from nemo_automodel.components.moe.config import MoEConfig
+ from nemo_automodel.components.moe.fsdp_mixin import MoEFSDPSyncMixin
+@@ -38,7 +43,15 @@ from nemo_automodel.shared.utils import dtype_from_str as get_dtype
+ 
+ 
+ class Block(nn.Module):
+-    def __init__(self, layer_idx: int, config: Qwen3MoeConfig, moe_config: MoEConfig, backend: BackendConfig):
++    def __init__(
++        self,
++        layer_idx: int,
++        config: Qwen3MoeConfig,
++        moe_config: MoEConfig,
++        backend: BackendConfig,
++        *,
++        packed_experts: Qwen3FrozenInt4ExpertsConfig | None = None,
++    ):
+         super().__init__()
+         self.self_attn = Qwen3MoeAttention(config, backend)
+ 
+@@ -54,7 +67,7 @@ class Block(nn.Module):
+             and ((layer_idx + 1) % getattr(config, "decoder_sparse_step", 1) == 0)
+         )
+         if is_moe_layer:
+-            self.mlp = MoE(moe_config, backend)
++            self.mlp = build_qwen3_moe(moe_config, backend, packed_experts)
+         else:
+             self.mlp = MLP(config.hidden_size, config.intermediate_size, backend.linear, dtype=dtype)
+ 
+@@ -113,6 +126,7 @@ class Qwen3MoeModel(nn.Module):
+         *,
+         moe_config: MoEConfig | None = None,
+         moe_overrides: dict | None = None,
++        packed_experts: Qwen3FrozenInt4ExpertsConfig | dict[str, Any] | None = None,
+     ):
+         super().__init__()
+         self.backend = backend
+@@ -120,6 +134,11 @@ class Qwen3MoeModel(nn.Module):
+         if moe_config is not None and moe_overrides is not None:
+             raise ValueError("Cannot pass both moe_config and moe_overrides; use one or the other.")
+ 
++        if packed_experts is None:
++            packed_experts = getattr(config, "packed_experts", None)
++        self.packed_experts = normalize_qwen3_frozen_int4_config(packed_experts)
++        config.packed_experts = self.packed_experts.to_dict() if self.packed_experts is not None else None
++
+         # Resolve model dtype once from config.torch_dtype and thread it
+         # explicitly into every sub-module so fp32 master weights work even
+         # when construction is not wrapped in local_torch_dtype().
+@@ -158,7 +177,9 @@ class Qwen3MoeModel(nn.Module):
+         self.embed_tokens = nn.Embedding(config.vocab_size, config.hidden_size, dtype=model_dtype)
+         self.layers = torch.nn.ModuleDict()
+         for layer_id in range(config.num_hidden_layers):
+-            self.layers[str(layer_id)] = Block(layer_id, config, self.moe_config, backend)
++            self.layers[str(layer_id)] = Block(
++                layer_id, config, self.moe_config, backend, packed_experts=self.packed_experts
++            )
+         self.norm = initialize_rms_norm_module(
+             backend.rms_norm, config.hidden_size, eps=config.rms_norm_eps, dtype=model_dtype
+         )
+@@ -275,11 +296,22 @@ class Qwen3MoeForCausalLM(HFCheckpointingMixin, nn.Module, MoEFSDPSyncMixin):
+         self.backend = backend or BackendConfig()
+         moe_overrides = kwargs.pop("moe_overrides", None)
+-        self.model = Qwen3MoeModel(config, backend=self.backend, moe_config=moe_config, moe_overrides=moe_overrides)
++        packed_experts = kwargs.pop("packed_experts", None)
++        self.model = Qwen3MoeModel(
++            config,
++            backend=self.backend,
++            moe_config=moe_config,
++            moe_overrides=moe_overrides,
++            packed_experts=packed_experts,
++        )
+         model_dtype = get_dtype(getattr(config, "torch_dtype", None), torch.bfloat16)
+         self.lm_head = initialize_linear_module(
+             self.backend.linear, config.hidden_size, config.vocab_size, bias=False, dtype=model_dtype
+         )
+         if self.backend.enable_hf_state_dict_adapter:
+             self.state_dict_adapter = Qwen3MoeStateDictAdapter(
+-                self.config, self.model.moe_config, self.backend, dtype=model_dtype
++                self.config,
++                self.model.moe_config,
++                self.backend,
++                dtype=model_dtype,
++                packed_experts=self.model.packed_experts,
+             )
+@@ -362,7 +392,11 @@ class Qwen3MoeForCausalLM(HFCheckpointingMixin, nn.Module, MoEFSDPSyncMixin):
+                     b=cutoff_factor * final_out_std,
+                 )
+ 
+-        cast_model_to_dtype(self, dtype)
++        cast_model_to_dtype(
++            self,
++            dtype,
++            skip_modules=("experts",) if self.model.packed_experts is not None else (),
++        )
+         with buffer_device:
+             # Ensure rotary embedding uses correct device after dtype move
+             self.model.rotary_emb.device = buffer_device

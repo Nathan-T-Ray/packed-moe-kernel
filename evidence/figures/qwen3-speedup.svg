@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="560"
+  viewBox="0 0 960 560" role="img" aria-labelledby="title desc">
+  <title id="title">Qwen3 same-W4 packed backward speedup</title>
+  <desc id="desc">Line chart shows 38.00, 19.98, 5.83, 4.08, and 2.93 times speedup across 256 to 16,384 routed tokens, plus a 3,842 MiB maximum scratch-memory reduction.</desc>
+  <style>
+    text {
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      fill: #172033;
+    }
+    .title { font-size: 24px; font-weight: 600; }
+    .subtitle { font-size: 14px; fill: #526078; }
+    .axis { font-size: 12px; fill: #64748b; }
+    .label { font-size: 14px; font-weight: 600; }
+    .value { font-size: 13px; font-weight: 600; }
+    .note { font-size: 12px; fill: #526078; }
+    .grid { stroke: #dbe2ea; stroke-width: 1; }
+    .panel { fill: #f8fafc; stroke: #dbe2ea; stroke-width: 1; }
+  </style>
+  <rect width="960" height="560" fill="#ffffff"/>
+  <text x="48" y="48" class="title">Qwen3 routed-expert forward/backward</text>
+  <text x="48" y="74" class="subtitle">Same signed-W4 weights; packed backward vs BF16 materialization during backward</text>
+  <line x1="98" y1="382.0" x2="884" y2="382.0" class="grid"/>
+  <text x="84" y="386.0" text-anchor="end" class="axis">0×</text>
+  <line x1="98" y1="316.0" x2="884" y2="316.0" class="grid"/>
+  <text x="84" y="320.0" text-anchor="end" class="axis">10×</text>
+  <line x1="98" y1="250.0" x2="884" y2="250.0" class="grid"/>
+  <text x="84" y="254.0" text-anchor="end" class="axis">20×</text>
+  <line x1="98" y1="184.0" x2="884" y2="184.0" class="grid"/>
+  <text x="84" y="188.0" text-anchor="end" class="axis">30×</text>
+  <line x1="98" y1="118.0" x2="884" y2="118.0" class="grid"/>
+  <text x="84" y="122.0" text-anchor="end" class="axis">40×</text>
+  <path d="M 142.0 131.2 L 320.0 250.1 L 498.0 343.5 L 676.0 355.1 L 854.0 362.7" fill="none" stroke="#2563eb" stroke-width="3"/>
+  <circle cx="142.0" cy="131.2" r="5" fill="#2563eb" stroke="#ffffff" stroke-width="2"/>
+  <text x="142.0" y="118.2" text-anchor="middle" class="value">38.00×</text>
+  <text x="142.0" y="407" text-anchor="middle" class="axis">256</text>
+  <circle cx="320.0" cy="250.1" r="5" fill="#2563eb" stroke="#ffffff" stroke-width="2"/>
+  <text x="320.0" y="237.1" text-anchor="middle" class="value">19.98×</text>
+  <text x="320.0" y="407" text-anchor="middle" class="axis">1,024</text>
+  <circle cx="498.0" cy="343.5" r="5" fill="#2563eb" stroke="#ffffff" stroke-width="2"/>
+  <text x="498.0" y="330.5" text-anchor="middle" class="value">5.83×</text>
+  <text x="498.0" y="407" text-anchor="middle" class="axis">4,096</text>
+  <circle cx="676.0" cy="355.1" r="5" fill="#2563eb" stroke="#ffffff" stroke-width="2"/>
+  <text x="676.0" y="342.1" text-anchor="middle" class="value">4.08×</text>
+  <text x="676.0" y="407" text-anchor="middle" class="axis">8,192</text>
+  <circle cx="854.0" cy="362.7" r="5" fill="#2563eb" stroke="#ffffff" stroke-width="2"/>
+  <text x="854.0" y="349.7" text-anchor="middle" class="value">2.93×</text>
+  <text x="854.0" y="407" text-anchor="middle" class="axis">16,384</text>
+  <text x="491" y="438" text-anchor="middle" class="axis">Routed tokens</text>
+  <rect x="98" y="462" width="786" height="62" rx="6" class="panel"/>
+  <text x="122" y="488" class="label">3,842 MiB less incremental scratch VRAM</text>
+  <text x="122" y="510" class="note">Maximum measured reduction, at 16,384 routed tokens</text>
+  <text x="860" y="510" text-anchor="end" class="note">Expert-layer microbenchmark; not end-to-end model speed</text>
+</svg>

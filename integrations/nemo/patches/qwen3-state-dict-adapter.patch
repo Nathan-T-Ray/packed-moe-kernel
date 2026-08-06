@@ -1,0 +1,150 @@
+diff --git a/nemo_automodel/components/models/qwen3_moe/state_dict_adapter.py b/nemo_automodel/components/models/qwen3_moe/state_dict_adapter.py
+--- a/nemo_automodel/components/models/qwen3_moe/state_dict_adapter.py
++++ b/nemo_automodel/components/models/qwen3_moe/state_dict_adapter.py
+@@ -21,6 +21,11 @@ from torch.distributed.device_mesh import DeviceMesh
+ 
+ from nemo_automodel.components.checkpoint.state_dict_adapter import StateDictAdapter
+ from nemo_automodel.components.models.common import BackendConfig
++from nemo_automodel.components.models.qwen3_moe.packed_experts import (
++    PACKED_BUFFER_NAMES,
++    Qwen3FrozenInt4ExpertsConfig,
++    normalize_qwen3_frozen_int4_config,
++)
+ from nemo_automodel.components.moe.config import MoEConfig
+ from nemo_automodel.components.moe.state_dict_mixin import MoESplitExpertsStateDictMixin
+ 
+@@ -29,6 +34,10 @@ logger = logging.getLogger(__name__)
+ # Native LoRA suffixes for grouped MoE expert tensors
+ _LORA_EXPERT_SUFFIXES = ("lora_gate_and_up_A", "lora_gate_and_up_B", "lora_down_A", "lora_down_B")
+ 
++_PACKED_EXPERT_RE = re.compile(
++    r"(?:^|\.)layers\.(?P<layer>\d+)\.mlp\.experts\.(?P<buffer>w13_packed|w2_packed|w13_scales|w2_scales)$"
++)
++
+ 
+ class Qwen3MoeStateDictAdapter(MoESplitExpertsStateDictMixin, StateDictAdapter):
+     """Converts between HF Qwen3-MoE checkpoints and our grouped-experts native format.
+@@ -48,12 +57,14 @@ class Qwen3MoeStateDictAdapter(MoESplitExpertsStateDictMixin, StateDictAdapter)
+         moe_config: MoEConfig,
+         backend: BackendConfig,
+         dtype: torch.dtype = torch.float32,
++        packed_experts: Qwen3FrozenInt4ExpertsConfig | dict[str, Any] | None = None,
+     ):
+         self.config = config
+         self.moe_config = moe_config
+         self.backend = backend
+         self.dtype = dtype
+         self._uses_model_prefix = True
++        self.packed_experts = normalize_qwen3_frozen_int4_config(packed_experts)
+ 
+     def to_hf(
+         self, state_dict: dict[str, Any], exclude_key_regex: Optional[str] = None, quantization: bool = False, **kwargs
+@@ -86,6 +98,9 @@ class Qwen3MoeStateDictAdapter(MoESplitExpertsStateDictMixin, StateDictAdapter)
+         exclude_key_regex = kwargs.get("exclude_key_regex", None)
+         v4_compatible = kwargs.get("v4_compatible", False)
+ 
++        if self.packed_experts is not None and _PACKED_EXPERT_RE.search(fqn):
++            return [] if exclude_key_regex and re.match(exclude_key_regex, fqn) else [(fqn, tensor)]
++
+         # Check if this is a LoRA expert tensor eligible for ParamWrapper conversion
+         if not v4_compatible:
+             expert_segment = self._expert_path_segment
+@@ -175,5 +187,13 @@ class Qwen3MoeStateDictAdapter(MoESplitExpertsStateDictMixin, StateDictAdapter)
+         grouped format expected by ``GroupedExpertsLoRA``.
+         """
++        if self.packed_experts is not None:
++            if device_mesh is not None:
++                raise NotImplementedError(
++                    "Qwen3 packed experts currently support single-device loading only; "
++                    "expert-parallel packed loading is not implemented."
++                )
++            self._validate_packed_input(hf_state_dict)
++
+         # Detect whether HF checkpoints use the "model." prefix
+         for key in hf_state_dict.keys():
+             if ".mlp.experts." in key and key.endswith(".weight"):
+@@ -188,5 +208,84 @@ class Qwen3MoeStateDictAdapter(MoESplitExpertsStateDictMixin, StateDictAdapter)
+ 
+         return self._from_hf_w_merged_experts(hf_state_dict, device_mesh)
+ 
++    def _moe_layer_ids(self) -> list[int]:
++        """Return the decoder layers that contain routed experts."""
++        sparse_step = getattr(self.config, "decoder_sparse_step", 1)
++        mlp_only_layers = set(getattr(self.config, "mlp_only_layers", []))
++        num_layers = getattr(self.config, "num_hidden_layers")
++        return [
++            layer
++            for layer in range(num_layers)
++            if layer not in mlp_only_layers
++            and self.moe_config.n_routed_experts > 0
++            and (layer + 1) % sparse_step == 0
++        ]
++
++    def _validate_packed_input(self, state_dict: dict[str, Any]) -> None:
++        """Reject incompatible expert state and validate complete native buffers."""
++        expert_keys = [key for key in state_dict if ".mlp.experts." in key]
++        expert_lora = [key for key in expert_keys if "lora_" in key]
++        if expert_lora:
++            raise NotImplementedError(
++                "LoRA on frozen packed expert projections is not supported. "
++                "Target attention, router, or dense trunk modules instead. "
++                f"First incompatible key: {expert_lora[0]}"
++            )
++
++        dense_experts = [
++            key
++            for key in expert_keys
++            if re.search(r"\.mlp\.experts\.\d+\.(gate_proj|up_proj|down_proj)\.weight$", key)
++            or key.endswith(".mlp.experts.gate_and_up_projs")
++            or key.endswith(".mlp.experts.down_projs")
++        ]
++        if dense_experts:
++            raise RuntimeError(
++                "Dense Qwen expert tensors cannot be loaded when packed_experts is enabled. "
++                "Convert the checkpoint with tools/pack_qwen3_moe_experts.py first. "
++                f"First dense key: {dense_experts[0]}"
++            )
++
++        observed: dict[int, dict[str, torch.Tensor]] = {}
++        for key, tensor in state_dict.items():
++            match = _PACKED_EXPERT_RE.search(key)
++            if match is not None:
++                observed.setdefault(int(match.group("layer")), {})[match.group("buffer")] = tensor
++
++        # Attention/trunk adapter checkpoints intentionally contain no base
++        # tensors. Any ordinary tensor means this is a full/base checkpoint.
++        requires_base = any("lora_" not in key for key in state_dict)
++        if not observed:
++            if requires_base:
++                raise RuntimeError("Packed base checkpoint contains no Qwen packed expert buffers.")
++            return
++
++        expected_layers = set(self._moe_layer_ids())
++        observed_layers = set(observed)
++        if observed_layers != expected_layers:
++            raise RuntimeError(
++                "Packed expert layer coverage mismatch: "
++                f"missing layers={sorted(expected_layers - observed_layers)}, "
++                f"unexpected layers={sorted(observed_layers - expected_layers)}."
++            )
++
++        expected_shapes = self.packed_experts.expected_buffer_shapes(
++            hidden_size=self.config.hidden_size,
++            intermediate_size=self.moe_config.moe_inter_dim,
++            num_experts=self.moe_config.n_routed_experts,
++        )
++        for layer, buffers in observed.items():
++            missing = set(PACKED_BUFFER_NAMES) - buffers.keys()
++            if missing:
++                raise RuntimeError(f"Incomplete packed expert buffers for layer {layer}; missing {sorted(missing)}.")
++            for name, tensor in buffers.items():
++                if tuple(tensor.shape) != expected_shapes[name]:
++                    raise ValueError(
++                        f"Invalid layer {layer} {name} shape {tuple(tensor.shape)}; expected {expected_shapes[name]}."
++                    )
++                expected_dtype = torch.int32 if name.endswith("_packed") else self.packed_experts.torch_scale_dtype
++                if tensor.dtype != expected_dtype:
++                    raise TypeError(f"Layer {layer} {name} must be {expected_dtype}, got {tensor.dtype}.")
++
+     def _convert_paramwrapper_to_native(self, state_dict: dict[str, Any]) -> dict[str, Any]:
+         """Convert PEFT ParamWrapper LoRA keys to native grouped MoE LoRA format.

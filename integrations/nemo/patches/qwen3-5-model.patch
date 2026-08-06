@@ -1,0 +1,192 @@
+diff --git a/nemo_automodel/components/models/qwen3_5_moe/model.py b/nemo_automodel/components/models/qwen3_5_moe/model.py
+index 7ba7272..77d5f19 100644
+--- a/nemo_automodel/components/models/qwen3_5_moe/model.py
++++ b/nemo_automodel/components/models/qwen3_5_moe/model.py
+@@ -17,6 +17,7 @@
+ import copy
+ import inspect
+ from dataclasses import dataclass
++from functools import partial
+ from typing import Any, Optional, Union
+ 
+ import torch
+@@ -74,6 +75,11 @@ from nemo_automodel.components.models.common.tie_word_embeddings import (
+     reject_unsupported_tie_word_embeddings,
+ )
+ from nemo_automodel.components.models.common.utils import cast_model_to_dtype, compute_lm_head_logits
++from nemo_automodel.components.models.qwen3_5_moe.packed_experts import (
++    Qwen3_5FrozenInt4ExpertsConfig,
++    build_qwen3_5_moe,
++    normalize_qwen3_5_frozen_int4_config,
++)
+ from nemo_automodel.components.models.qwen3_next.layers import Qwen3NextRMSNorm
+ from nemo_automodel.components.models.qwen3_next.model import Block
+ from nemo_automodel.components.moe.fsdp_mixin import MoEFSDPSyncMixin
+@@ -97,8 +103,22 @@ class Qwen3_5MoeBlock(Block):
+     """Block that uses the Qwen3.5-MoE native GatedDeltaNet (separate in_proj_qkv,
+     in_proj_z, in_proj_b, in_proj_a)"""
+ 
+-    def __init__(self, layer_idx, config, moe_config, backend):
+-        super().__init__(layer_idx, config, moe_config, backend)
++    def __init__(
++        self,
++        layer_idx,
++        config,
++        moe_config,
++        backend,
++        *,
++        packed_experts: Qwen3_5FrozenInt4ExpertsConfig | None = None,
++    ):
++        moe_factory = None
++        if packed_experts is not None:
++            moe_factory = partial(
++                build_qwen3_5_moe,
++                packed_experts=packed_experts,
++            )
++        super().__init__(layer_idx, config, moe_config, backend, moe_factory=moe_factory)
+         # Replace the Qwen3Next fused GatedDeltaNet with CP-aware variant
+         if self.layer_type == "linear_attention":
+             self.linear_attn = CPAwareGatedDeltaNet(config, layer_idx)
+@@ -302,8 +322,10 @@ class Qwen3_5MoeMTPSublayer(Qwen3_5MoeBlock):
+         has_fusion: bool = False,
+         has_final_norm: bool = False,
+         dtype: torch.dtype = torch.bfloat16,
++        packed_experts: Qwen3_5FrozenInt4ExpertsConfig | None = None,
+     ) -> None:
+-        super().__init__(layer_idx, _make_mtp_block_config(config, layer_idx), moe_config, backend)
++        block_config = _make_mtp_block_config(config, layer_idx)
++        super().__init__(layer_idx, block_config, moe_config, backend, packed_experts=packed_experts)
+         self.has_fusion = has_fusion
+         self.has_final_norm = has_final_norm
+         if has_fusion:
+@@ -368,6 +390,8 @@ def build_qwen3_5_moe_mtp(
+     backend: BackendConfig,
+     moe_config: MoEConfig,
+     dtype: torch.dtype,
++    *,
++    packed_experts: Qwen3_5FrozenInt4ExpertsConfig | None = None,
+ ) -> MTPModule:
+     """Construct Qwen3.5-MoE MTP blocks."""
+     base_layer_idx = int(config.num_hidden_layers)
+@@ -382,6 +406,7 @@ def build_qwen3_5_moe_mtp(
+             has_fusion=has_fusion,
+             has_final_norm=has_final_norm,
+             dtype=dtype,
++            packed_experts=packed_experts,
+         )
+ 
+     return MTPModule(
+@@ -525,6 +550,7 @@ class Qwen3_5MoeTextModelBackend(nn.Module):
+         *,
+         moe_config: MoEConfig | None = None,
+         moe_overrides: dict | None = None,
++        packed_experts: Qwen3_5FrozenInt4ExpertsConfig | dict[str, Any] | None = None,
+     ):
+         super().__init__()
+         self.backend = backend
+@@ -532,6 +558,12 @@ class Qwen3_5MoeTextModelBackend(nn.Module):
+         if moe_config is not None and moe_overrides is not None:
+             raise ValueError("Cannot pass both moe_config and moe_overrides; use one or the other.")
+ 
++        if packed_experts is None:
++            packed_experts = getattr(config, "packed_experts", None)
++        self.packed_experts = normalize_qwen3_5_frozen_int4_config(packed_experts)
++        if self.packed_experts is not None:
++            config.packed_experts = self.packed_experts.to_dict()
++
+         self.padding_idx = getattr(config, "pad_token_id", None)
+         self.vocab_size = config.vocab_size
+ 
+@@ -576,7 +608,13 @@ class Qwen3_5MoeTextModelBackend(nn.Module):
+         # Use Qwen3_5MoeBlock — same as Qwen3Next Block but with native GatedDeltaNet
+         self.layers = nn.ModuleDict(
+             {
+-                str(layer_id): Qwen3_5MoeBlock(layer_id, config, self.moe_config, backend)
++                str(layer_id): Qwen3_5MoeBlock(
++                    layer_id,
++                    config,
++                    self.moe_config,
++                    backend,
++                    packed_experts=self.packed_experts,
++                )
+                 for layer_id in range(config.num_hidden_layers)
+             }
+         )
+@@ -752,6 +790,7 @@ class Qwen3_5MoeForConditionalGeneration(HFCheckpointingMixin, HFQwen3_5MoeForCo
+         backend: BackendConfig | None = None,
+         mtp_loss_scaling_factor: float = 0.1,
+         num_nextn_predict_layers: int | None = None,
++        packed_experts: Qwen3_5FrozenInt4ExpertsConfig | dict[str, Any] | None = None,
+         **kwargs,
+     ):
+         if not _QWEN3_5_MOE_HF_AVAILABLE:
+@@ -772,8 +811,29 @@ class Qwen3_5MoeForConditionalGeneration(HFCheckpointingMixin, HFQwen3_5MoeForCo
+                     sub_cfg.torch_dtype = top_dtype
+ 
+         reject_unsupported_tie_word_embeddings(type(self), config)
+-        # Initialize HF parent (creates self.model, self.lm_head, vision encoder, etc.)
+-        super().__init__(config)
++        text_config = config.text_config if hasattr(config, "text_config") else config
++        if packed_experts is None:
++            packed_experts = getattr(text_config, "packed_experts", None)
++        packed_experts = normalize_qwen3_5_frozen_int4_config(packed_experts)
++        if packed_experts is not None:
++            text_config.packed_experts = packed_experts.to_dict()
++
++        # Keep the HF parent for its vision tower and VL methods, but never build
++        # its temporary dense routed bank. The language model is replaced below.
++        # Temporarily asking HF for zero text/MTP layers also makes direct packed
++        # construction safe outside NeMo's usual meta-init path.
++        parent_layer_fields = {}
++        if packed_experts is not None:
++            for field in ("num_hidden_layers", "mtp_num_hidden_layers", "num_nextn_predict_layers"):
++                if hasattr(text_config, field):
++                    parent_layer_fields[field] = getattr(text_config, field)
++                    setattr(text_config, field, 0)
++        try:
++            # Initialize HF parent (creates self.model, self.lm_head, vision encoder, etc.)
++            super().__init__(config)
++        finally:
++            for field, value in parent_layer_fields.items():
++                setattr(text_config, field, value)
+ 
+         self.backend = backend
+ 
+@@ -781,10 +841,13 @@ class Qwen3_5MoeForConditionalGeneration(HFCheckpointingMixin, HFQwen3_5MoeForCo
+         self.model.__class__ = Qwen3_5MoeModel
+ 
+         # Replace HF text decoder with our NeMo backend
+-        text_config = config.text_config if hasattr(config, "text_config") else config
+         moe_overrides = kwargs.pop("moe_overrides", None)
+         self.model.language_model = Qwen3_5MoeTextModelBackend(
+-            text_config, backend=self.backend, moe_config=moe_config, moe_overrides=moe_overrides
++            text_config,
++            backend=self.backend,
++            moe_config=moe_config,
++            moe_overrides=moe_overrides,
++            packed_experts=packed_experts,
+         )
+ 
+         # Replace lm_head with NeMo backend linear
+@@ -809,6 +872,7 @@ class Qwen3_5MoeForConditionalGeneration(HFCheckpointingMixin, HFQwen3_5MoeForCo
+                 self.backend,
+                 self.model.language_model.moe_config,
+                 dtype=dtype,
++                packed_experts=packed_experts,
+             )
+             if self.mtp_config.enabled
+             else None
+@@ -839,6 +903,8 @@ class Qwen3_5MoeForConditionalGeneration(HFCheckpointingMixin, HFQwen3_5MoeForCo
+                 dtype=dtype,
+                 pretrained_model_name_or_path=getattr(config, "_name_or_path", None)
+                 or getattr(config, "name_or_path", None),
++                packed_experts=packed_experts,
++                packed_mtp_num_hidden_layers=self.mtp_config.num_layers,
+             )
+ 
+         # Wrap vision rotary embedding with fp32-safe version
+@@ -1254,4 +1320,3 @@ class Qwen3_5MoeForConditionalGeneration(HFCheckpointingMixin, HFQwen3_5MoeForCo
+ 
+ if _QWEN3_5_MOE_HF_AVAILABLE:
+     ModelClass = Qwen3_5MoeForConditionalGeneration
+-

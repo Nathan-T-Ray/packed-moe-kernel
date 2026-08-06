@@ -1,0 +1,22 @@
+{
+  "schema": "packed_moe.qwen3_oracle.v1",
+  "model_id": "qwen3-30b-a3b",
+  "oracle": "strict FP32 dequantization and computation with TF32 disabled",
+  "captured_real_layer_inputs": {
+    "batches": 20,
+    "layers_per_batch": 48,
+    "cells": 960,
+    "unique_batch_hashes": 20,
+    "optimizer_updates": 0
+  },
+  "cell_comparison": {
+    "packed_closer_to_oracle": 955,
+    "reference_closer_or_tied": 5
+  },
+  "aggregate_relative_l2": {
+    "packed": 0.003508864,
+    "bf16_materializing_reference": 0.003691834,
+    "packed_lower_percent": 4.96
+  },
+  "interpretation": "The packed path was slightly closer to the FP32 oracle. The preregistered threshold for a material advantage was 10 percent, so this is not claimed as a material accuracy improvement."
+}

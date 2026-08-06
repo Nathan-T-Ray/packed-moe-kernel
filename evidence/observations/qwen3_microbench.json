@@ -1,0 +1,66 @@
+{
+  "schema": "packed_moe.qwen3_microbench.v1",
+  "model_id": "qwen3-30b-a3b",
+  "operation": "complete routed-expert forward and backward",
+  "scope": "expert-layer microbenchmark, not end-to-end model latency",
+  "workload": {
+    "quantization": "signed-symmetric W4, group size 64",
+    "activation": "SwiGLU",
+    "activation_dtype": "bfloat16",
+    "experts": 128,
+    "top_k": 8,
+    "hidden_size": 2048,
+    "intermediate_size": 768,
+    "routing": "balanced"
+  },
+  "implementations": {
+    "packed": "Marlin W4 forward plus direct packed-W4 Triton backward",
+    "reference": "same packed forward, BF16 expert materialization during backward"
+  },
+  "latency_unit": "ms",
+  "rounding_note": "Latencies are published to three decimals and speedups to two; speedups were computed from the sealed unrounded timings.",
+  "records": [
+    {
+      "routed_tokens": 256,
+      "packed_ms": 2.199,
+      "reference_ms": 83.55,
+      "speedup": 38.0
+    },
+    {
+      "routed_tokens": 1024,
+      "packed_ms": 4.236,
+      "reference_ms": 84.64,
+      "speedup": 19.98
+    },
+    {
+      "routed_tokens": 4096,
+      "packed_ms": 15.989,
+      "reference_ms": 93.286,
+      "speedup": 5.83
+    },
+    {
+      "routed_tokens": 8192,
+      "packed_ms": 26.748,
+      "reference_ms": 109.21,
+      "speedup": 4.08
+    },
+    {
+      "routed_tokens": 16384,
+      "packed_ms": 47.8,
+      "reference_ms": 139.957,
+      "speedup": 2.93,
+      "incremental_scratch_mib_saved": 3842
+    }
+  ],
+  "scratch_memory": {
+    "unit": "MiB (2^20 bytes)",
+    "maximum_observed_reduction_mib": 3842,
+    "at_routed_tokens": 16384
+  },
+  "parity": {
+    "cells_passed": 8,
+    "cells_total": 8,
+    "maximum_hidden_gradient_relative_l2": 0.004443149082362652,
+    "maximum_routing_gradient_relative_l2": 0.00000010387034876657708
+  }
+}

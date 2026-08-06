@@ -1,0 +1,53 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.venv/
+.venv-*/
+build/
+dist/
+*.egg-info/
+
+# CUDA and Triton caches
+.triton/
+torch_extensions/
+*.cubin
+*.fatbin
+*.ptx
+
+# Model and experiment material
+*.safetensors
+*.ckpt
+*.distcp
+*.pt
+*.pth
+*.bin
+*.parquet
+*.arrow
+*.jsonl
+checkpoints/
+models/
+adapters/
+datasets/
+results/
+logs/
+caches/
+wandb/
+mlruns/
+
+# Local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+.DS_Store
+
+# Generated smoke receipts
+smoke-result.json

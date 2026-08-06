@@ -1,0 +1,31 @@
+name: quality
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-contracts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install CPU test dependencies
+        run: python -m pip install 'pytest>=8.4,<9'
+      - name: Repository policy
+        run: python scripts/check_repository.py --root .
+      - name: Compile Python sources
+        run: python -m compileall -q src tools integrations tests
+      - name: CPU test suite
+        run: python -m pytest -q
+      - name: Evidence regeneration check
+        run: python tools/generate_figures.py --check
+      - name: Internal link check
+        run: python scripts/check_links.py --root .

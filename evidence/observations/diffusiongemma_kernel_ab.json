@@ -1,0 +1,57 @@
+{
+  "schema": "packed_moe.diffusiongemma_kernel_ab.v1",
+  "model_id": "diffusiongemma-26b-a4b-it",
+  "operation": "complete routed-expert forward and backward",
+  "scope": "real expert-layer input; not end-to-end model latency",
+  "shape": {
+    "experts": 128,
+    "hidden_size": 2816,
+    "intermediate_size": 704,
+    "top_k": 8
+  },
+  "implementations": {
+    "packed": "Marlin W4 forward plus direct packed-W4 Triton backward",
+    "reference": "same packed forward, full BF16 expert-bank materialization during backward"
+  },
+  "gate_tolerances": {
+    "forward_max_abs": 0.04,
+    "gradient_relative_l2": 0.01,
+    "gradient_atol": 0.05,
+    "gradient_rtol": 0.02
+  },
+  "records": [
+    {
+      "routed_tokens": 256,
+      "active_experts": 78,
+      "packed_median_ms": 2.693120002746582,
+      "reference_median_ms": 116.88447952270508,
+      "speedup": 43.40114046292044,
+      "packed_peak_allocated_bytes": 922745856,
+      "reference_peak_allocated_bytes": 2923008512,
+      "forward_max_abs": 0.0009765625,
+      "hidden_gradient_relative_l2": 0.006753551308065653,
+      "hidden_gradient_max_abs": 0.0234375,
+      "routing_gradient_relative_l2": 0.000015153232197917532,
+      "routing_gradient_max_abs": 0.009378910064697266,
+      "finite": true,
+      "parity_pass": true
+    },
+    {
+      "routed_tokens": 1024,
+      "active_experts": 88,
+      "packed_median_ms": 6.115327835083008,
+      "reference_median_ms": 121.69522857666016,
+      "speedup": 19.9000334664819,
+      "packed_peak_allocated_bytes": 1019354112,
+      "reference_peak_allocated_bytes": 2953744896,
+      "forward_max_abs": 0.001953125,
+      "hidden_gradient_relative_l2": 0.006678249221295118,
+      "hidden_gradient_max_abs": 0.03125,
+      "routing_gradient_relative_l2": 0.0000290846946882084,
+      "routing_gradient_max_abs": 0.029571056365966797,
+      "finite": true,
+      "parity_pass": true
+    }
+  ],
+  "interpretation": "This deliberately expensive reference proves the memory mechanism and numerical gate. The Qwen3 same-W4 active-expert reference is the stronger public latency comparison."
+}

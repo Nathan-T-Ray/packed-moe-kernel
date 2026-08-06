@@ -1,0 +1,13 @@
+PackedMoE
+Copyright 2026 Nathan Ray
+
+Portions of the model integration and validation code are derived from or
+modify NVIDIA NeMo AutoModel, Copyright NVIDIA Corporation, and retain their
+original notices under the Apache License, Version 2.0.
+
+The packed-weight layout, permutation logic, and forward interface include
+work derived from the vLLM Marlin implementation, distributed under the
+Apache License, Version 2.0.
+
+See THIRD_PARTY_NOTICES.md for exact upstream projects, revisions, licenses,
+and the distinction between included code and benchmark-only references.

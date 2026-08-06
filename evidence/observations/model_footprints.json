@@ -1,0 +1,46 @@
+{
+  "schema": "packed_moe.model_footprints.v1",
+  "unit": "GiB (2^30 bytes)",
+  "measurements": [
+    {
+      "model_id": "diffusiongemma-26b-a4b-it",
+      "display_name": "DiffusionGemma 26B",
+      "dense_equivalent_tensors_gib": 47.0336,
+      "packed_tensors_gib": 15.794,
+      "expert_bank_bf16_gib": 42.539,
+      "expert_bank_packed_w4_gib": 11.299,
+      "storage_saved_percent": 66.42,
+      "verified_training": {
+        "description": "Seven C256/S1024 optimizer-step geometries",
+        "largest_peak_allocated_gib": 16.855,
+        "geometry_count": 7
+      }
+    },
+    {
+      "model_id": "qwen3-30b-a3b",
+      "display_name": "Qwen3-30B-A3B",
+      "dense_equivalent_tensors_gib": 56.8705,
+      "packed_tensors_gib": 17.2143,
+      "storage_saved_percent": 69.73,
+      "verified_training": {
+        "description": "Full optimizer step, batch 1, sequence 1024, rank-16 attention LoRA",
+        "largest_peak_allocated_gib": 18.6217,
+        "sequence_length": 1024,
+        "trainable_parameters_millions": 13.369
+      }
+    },
+    {
+      "model_id": "qwen3.6-35b-a3b",
+      "display_name": "Qwen3.6-35B-A3B",
+      "dense_equivalent_tensors_gib": 66.9655,
+      "packed_tensors_gib": 21.8014,
+      "storage_saved_percent": 67.44,
+      "verified_training": {
+        "description": "Full optimizer step, batch 1, sequence 512, rank-16 attention LoRA",
+        "largest_peak_allocated_gib": 22.8778,
+        "sequence_length": 512,
+        "sequence_length_1024_outcome": "out_of_memory_at_optimizer_step"
+      }
+    }
+  ]
+}

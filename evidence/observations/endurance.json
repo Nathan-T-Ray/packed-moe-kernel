@@ -1,0 +1,29 @@
+{
+  "schema": "packed_moe.endurance.v1",
+  "runs": [
+    {
+      "id": "diffusiongemma-eight-arm-campaign",
+      "model_id": "diffusiongemma-26b-a4b-it",
+      "completed_arms": 8,
+      "updates_per_arm": 3906,
+      "denoiser_tokens_per_arm": 999936,
+      "total_updates": 31248,
+      "total_denoiser_tokens": 7999488,
+      "nan_or_inf_failures": 0,
+      "out_of_memory_failures": 0,
+      "corrupted_checkpoints": 0,
+      "claim_scope": "campaign-scale training feasibility and stability"
+    },
+    {
+      "id": "qwen3-1000-step-attention-lora",
+      "model_id": "qwen3-30b-a3b",
+      "completed_steps": 1000,
+      "peak_allocated_gib": 20.77,
+      "held_out_cross_entropy": {
+        "before": 0.5166,
+        "after": 0.5163
+      },
+      "claim_scope": "optimizer endurance only; the held-out change does not establish a downstream quality improvement"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+message: "If PackedMoE contributes to your work, please cite this software release."
+title: "PackedMoE"
+abstract: >-
+  A direct packed-weight backward for frozen signed-W4 mixture-of-experts
+  backbones. The kernel reconstructs Marlin group-64 tiles in registers and
+  returns hidden-state and routing-weight gradients without materializing a
+  dense BF16 expert bank.
+type: software
+authors:
+  - family-names: "Ray"
+    given-names: "Nathan"
+repository-code: "https://github.com/Nathan-T-Ray/packed-moe"
+url: "https://github.com/Nathan-T-Ray/packed-moe"
+license: "Apache-2.0"
+version: "0.1.0"
+date-released: "2026-08-06"
+keywords:
+  - mixture of experts
+  - quantization
+  - Triton
+  - Marlin
+  - QLoRA
+  - CUDA

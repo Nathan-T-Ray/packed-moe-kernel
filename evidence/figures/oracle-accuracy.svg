@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="530"
+  viewBox="0 0 960 530" role="img" aria-labelledby="title desc">
+  <title id="title">PackedMoE strict FP32 oracle comparison</title>
+  <desc id="desc">Horizontal bars show 0.3509 percent relative L2 error for the packed backward and 0.3692 percent for the BF16-materializing reference. Packed is closer in 955 of 960 cells; all eight parity cells pass.</desc>
+  <style>
+    text {
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      fill: #172033;
+    }
+    .title { font-size: 24px; font-weight: 600; }
+    .subtitle { font-size: 14px; fill: #526078; }
+    .axis { font-size: 12px; fill: #64748b; }
+    .label { font-size: 14px; font-weight: 600; }
+    .value { font-size: 13px; font-weight: 600; }
+    .note { font-size: 12px; fill: #526078; }
+    .grid { stroke: #dbe2ea; stroke-width: 1; }
+    .panel { fill: #f8fafc; stroke: #dbe2ea; stroke-width: 1; }
+  </style>
+  <rect width="960" height="530" fill="#ffffff"/>
+  <text x="48" y="48" class="title">Backward accuracy against a strict FP32 oracle</text>
+  <text x="48" y="74" class="subtitle">Aggregate relative L2 error on 20 captured batches across 48 real Qwen3 layers; lower is better</text>
+  <line x1="226.0" y1="112" x2="226.0" y2="292" class="grid"/>
+  <text x="226.0" y="316" text-anchor="middle" class="axis">0.0%</text>
+  <line x1="356.0" y1="112" x2="356.0" y2="292" class="grid"/>
+  <text x="356.0" y="316" text-anchor="middle" class="axis">0.1%</text>
+  <line x1="486.0" y1="112" x2="486.0" y2="292" class="grid"/>
+  <text x="486.0" y="316" text-anchor="middle" class="axis">0.2%</text>
+  <line x1="616.0" y1="112" x2="616.0" y2="292" class="grid"/>
+  <text x="616.0" y="316" text-anchor="middle" class="axis">0.3%</text>
+  <line x1="746.0" y1="112" x2="746.0" y2="292" class="grid"/>
+  <text x="746.0" y="316" text-anchor="middle" class="axis">0.4%</text>
+  <text x="48" y="166" class="label">Packed W4 backward</text>
+  <rect x="226.0" y="146" width="456.2" height="30" rx="4" fill="#2563eb"/>
+  <text x="691.2" y="167" class="value">0.3509%</text>
+  <text x="48" y="246" class="label">BF16-materializing reference</text>
+  <rect x="226.0" y="226" width="479.9" height="30" rx="4" fill="#64748b"/>
+  <text x="714.9" y="247" class="value">0.3692%</text>
+  <text x="48" y="356" class="label">Packed distance was 4.96% lower</text>
+  <text x="48" y="379" class="note">This is below the preregistered 10% threshold for a material accuracy advantage.</text>
+  <rect x="48" y="414" width="392" height="82" rx="6" class="panel"/>
+  <text x="70" y="446" class="label">955 / 960 cells</text>
+  <text x="70" y="472" class="note">Packed path closer to the FP32 oracle</text>
+  <rect x="468" y="414" width="416" height="82" rx="6" class="panel"/>
+  <text x="490" y="446" class="label">8 / 8 parity cells passed</text>
+  <text x="490" y="472" class="note">Maximum hidden-gradient relative L2: 0.00444</text>
+</svg>

@@ -1,0 +1,44 @@
+diff --git a/nemo_automodel/components/models/qwen3_next/model.py b/nemo_automodel/components/models/qwen3_next/model.py
+index 0302f83..44fbfed 100644
+--- a/nemo_automodel/components/models/qwen3_next/model.py
++++ b/nemo_automodel/components/models/qwen3_next/model.py
+@@ -13,7 +13,7 @@
+ # limitations under the License.
+ 
+ from dataclasses import dataclass
+-from typing import Any, Optional, Union
++from typing import Any, Callable, Optional, Union
+ 
+ import torch
+ import torch.nn as nn
+@@ -48,7 +48,15 @@ from nemo_automodel.shared.utils import dtype_from_str as get_dtype
+ 
+ 
+ class Block(nn.Module):
+-    def __init__(self, layer_idx: int, config: Qwen3NextConfig, moe_config: MoEConfig, backend: BackendConfig):
++    def __init__(
++        self,
++        layer_idx: int,
++        config: Qwen3NextConfig,
++        moe_config: MoEConfig,
++        backend: BackendConfig,
++        *,
++        moe_factory: Callable[[MoEConfig, BackendConfig], MoE] | None = None,
++    ):
+         super().__init__()
+         self.layer_type = config.layer_types[layer_idx]
+         if self.layer_type == "linear_attention":
+@@ -64,7 +72,7 @@ class Block(nn.Module):
+             and ((layer_idx + 1) % getattr(config, "decoder_sparse_step", 1) == 0)
+         )
+         if is_moe_layer:
+-            self.mlp = MoE(moe_config, backend)
++            self.mlp = (moe_factory or MoE)(moe_config, backend)
+         else:
+             # Thread dtype from config.torch_dtype so the dense MLP dtype stays
+             # aligned with the rest of the model (fp32 under fp32 master weights).
+@@ -396,4 +404,3 @@ class Qwen3NextForCausalLM(HFCheckpointingMixin, nn.Module, MoEFSDPSyncMixin):
+ 
+ 
+ ModelClass = Qwen3NextForCausalLM
+-

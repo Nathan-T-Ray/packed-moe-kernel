@@ -1,0 +1,190 @@
+diff --git a/nemo_automodel/components/models/qwen3_5_moe/state_dict_adapter.py b/nemo_automodel/components/models/qwen3_5_moe/state_dict_adapter.py
+index 9f6946e..1edf140 100644
+--- a/nemo_automodel/components/models/qwen3_5_moe/state_dict_adapter.py
++++ b/nemo_automodel/components/models/qwen3_5_moe/state_dict_adapter.py
+@@ -51,6 +51,11 @@ from nemo_automodel.components.models.common.gated_delta_net_fp32 import (
+     strip_fp32_holder_key,
+     upcast_gated_delta_net_fp32_state_tensor,
+ )
++from nemo_automodel.components.models.qwen3_5_moe.packed_experts import (
++    PACKED_BUFFER_NAMES,
++    Qwen3_5FrozenInt4ExpertsConfig,
++    normalize_qwen3_5_frozen_int4_config,
++)
+ from nemo_automodel.components.models.qwen3_5.state_dict_adapter import (
+     map_qwen3_5_mtp_from_hf_key,
+     map_qwen3_5_mtp_to_hf_key,
+@@ -59,6 +64,12 @@ from nemo_automodel.components.moe import state_dict_utils
+ from nemo_automodel.components.moe.layers import MoEConfig
+ 
+ 
++_PACKED_EXPERT_RE = re.compile(
++    r"(?P<prefix>(?:(?:model\.)?language_model\.layers|mtp\.layers)\.(?P<layer>\d+)"
++    r"\.mlp\.experts)\.(?P<buffer>w13_packed|w2_packed|w13_scales|w2_scales)$"
++)
++
++
+ def _strip_fp32_params(key: str) -> str:
+     """Strip the fp32 holder segment from GDN state-dict keys."""
+     return strip_fp32_holder_key(key)
+@@ -104,6 +115,8 @@ class Qwen3_5MoeStateDictAdapter(StateDictAdapter):
+         dtype: torch.dtype = torch.float32,
+         pretrained_model_name_or_path: str | None = None,
+         mtp_expert_hf_layout: str | None = None,
++        packed_experts: Qwen3_5FrozenInt4ExpertsConfig | dict[str, Any] | None = None,
++        packed_mtp_num_hidden_layers: int | None = None,
+     ):
+         self.config = config
+         self.moe_config = moe_config
+@@ -111,6 +124,8 @@ class Qwen3_5MoeStateDictAdapter(StateDictAdapter):
+         self.dtype = dtype
+         self.pretrained_model_name_or_path = pretrained_model_name_or_path
+         self.mtp_expert_hf_layout = mtp_expert_hf_layout
++        self.packed_experts = normalize_qwen3_5_frozen_int4_config(packed_experts)
++        self.packed_mtp_num_hidden_layers = packed_mtp_num_hidden_layers
+         self._uses_model_prefix = True
+ 
+         self.hf_to_internal_map = {
+@@ -183,6 +198,14 @@ class Qwen3_5MoeStateDictAdapter(StateDictAdapter):
+         DTensors (DCP path): rename + transpose, no slicing — DCP handles sharding.
+         Plain tensors (init path): slice to local EP shard, transpose, create DTensor.
+         """
++        if self.packed_experts is not None:
++            if device_mesh is not None:
++                raise NotImplementedError(
++                    "Qwen3.5/3.6 packed routed experts currently support single-device "
++                    "loading only; packed EP/TP loading is not implemented."
++                )
++            self._validate_packed_input(hf_state_dict)
++
+         self._uses_model_prefix = any(key.startswith("model.") for key in hf_state_dict if not key.startswith("mtp."))
+         model_prefix = "model." if self._uses_model_prefix else ""
+ 
+@@ -212,6 +235,10 @@ class Qwen3_5MoeStateDictAdapter(StateDictAdapter):
+             state_dict[native_key] = upcast_gated_delta_net_fp32_state_tensor(native_key, tensor)
+ 
+         for key, value in hf_state_dict.items():
++            if self.packed_experts is not None and _PACKED_EXPERT_RE.fullmatch(key):
++                store_native_key(key, value)
++                continue
++
+             mapped_mtp_key = map_qwen3_5_mtp_from_hf_key(key)
+             if mapped_mtp_key != key:
+                 store_native_key(mapped_mtp_key, value)
+@@ -321,10 +348,111 @@ class Qwen3_5MoeStateDictAdapter(StateDictAdapter):
+ 
+         return state_dict
+ 
++    def _resolved_packed_mtp_layers(self) -> int:
++        if self.packed_mtp_num_hidden_layers is not None:
++            return int(self.packed_mtp_num_hidden_layers)
++        value = getattr(self.config, "num_nextn_predict_layers", None)
++        if value is None:
++            value = getattr(self.config, "mtp_num_hidden_layers", 0)
++        return int(value or 0)
++
++    def _validate_packed_input(self, state_dict: dict[str, Any]) -> None:
++        """Validate an immutable packed base or permit a non-expert LoRA delta."""
++        expert_keys = [key for key in state_dict if ".mlp.experts." in key]
++        expert_lora = [key for key in expert_keys if "lora_" in key]
++        if expert_lora:
++            raise NotImplementedError(
++                "LoRA on the frozen routed expert projections is not supported; "
++                "target attention, routers, or the dense shared path instead. "
++                f"First incompatible key: {expert_lora[0]}"
++            )
++
++        dense_experts = [
++            key
++            for key in expert_keys
++            if re.search(
++                r"\.mlp\.experts\.(?:gate_up_proj|down_proj|gate_and_up_projs|down_projs)$",
++                key,
++            )
++            or re.search(
++                r"\.mlp\.experts\.\d+\.(?:gate_proj|up_proj|down_proj)\.weight$",
++                key,
++            )
++        ]
++        if dense_experts:
++            raise RuntimeError(
++                "Dense Qwen3.5/3.6 routed experts cannot be loaded when packed_experts "
++                "is enabled. Convert the checkpoint first. "
++                f"First dense key: {dense_experts[0]}"
++            )
++
++        observed: dict[tuple[str, int], dict[str, torch.Tensor]] = {}
++        for key, tensor in state_dict.items():
++            match = _PACKED_EXPERT_RE.fullmatch(key)
++            if match is None:
++                continue
++            component = "mtp" if match.group("prefix").startswith("mtp.") else "decoder"
++            site = (component, int(match.group("layer")))
++            buffers = observed.setdefault(site, {})
++            buffer_name = match.group("buffer")
++            if buffer_name in buffers:
++                raise RuntimeError(f"Duplicate packed buffer {buffer_name} at {site}.")
++            buffers[buffer_name] = tensor
++
++        # An attention/router LoRA checkpoint intentionally has no base tensors.
++        requires_base = any("lora_" not in key for key in state_dict)
++        if not observed:
++            if requires_base:
++                raise RuntimeError("Packed base checkpoint contains no packed routed-expert buffers.")
++            return
++
++        expected_sites = {
++            *(("decoder", layer) for layer in range(int(self.config.num_hidden_layers))),
++            *(("mtp", layer) for layer in range(self._resolved_packed_mtp_layers())),
++        }
++        if set(observed) != expected_sites:
++            raise RuntimeError(
++                "Packed routed-expert coverage mismatch: "
++                f"missing={sorted(expected_sites - set(observed))}, "
++                f"unexpected={sorted(set(observed) - expected_sites)}."
++            )
++
++        expected_shapes = self.packed_experts.expected_buffer_shapes(
++            hidden_size=int(self.config.hidden_size),
++            intermediate_size=int(self.moe_config.moe_inter_dim),
++            num_experts=int(self.moe_config.n_routed_experts),
++        )
++        for site, buffers in observed.items():
++            missing = set(PACKED_BUFFER_NAMES) - buffers.keys()
++            unexpected = buffers.keys() - set(PACKED_BUFFER_NAMES)
++            if missing or unexpected:
++                raise RuntimeError(
++                    f"Incomplete packed buffers at {site}: "
++                    f"missing={sorted(missing)}, unexpected={sorted(unexpected)}."
++                )
++            for name, tensor in buffers.items():
++                if state_dict_utils.is_dtensor(tensor):
++                    raise NotImplementedError("Packed routed-expert DTensors are not supported.")
++                if tuple(tensor.shape) != expected_shapes[name]:
++                    raise ValueError(
++                        f"Invalid packed buffer {site} {name} shape {tuple(tensor.shape)}; "
++                        f"expected {expected_shapes[name]}."
++                    )
++                expected_dtype = (
++                    torch.int32 if name.endswith("_packed") else self.packed_experts.torch_scale_dtype
++                )
++                if tensor.dtype != expected_dtype:
++                    raise TypeError(f"Packed buffer {site} {name} must be {expected_dtype}, got {tensor.dtype}.")
++
+     def convert_single_tensor_to_hf(self, fqn: str, tensor: Any, **kwargs) -> list[tuple[str, Any]]:
+         """Rename a single native key to HF format and transpose expert tensors."""
+         exclude_key_regex = kwargs.get("exclude_key_regex")
+ 
++        if self.packed_experts is not None and _PACKED_EXPERT_RE.fullmatch(fqn):
++            if exclude_key_regex and re.match(exclude_key_regex, fqn):
++                return []
++            return [(fqn, tensor)]
++
+         new_fqn = fqn
+         value = tensor
+         mtp_gate_up_match = re.match(r"mtp\.layers\.(\d+)\.mlp\.experts\.gate_and_up_projs$", fqn)
+@@ -394,4 +522,3 @@ class Qwen3_5MoeStateDictAdapter(StateDictAdapter):
+     def forced_hf_dtype_mapping(self, state_dict: dict[str, Any]) -> dict[str, str]:
+         """Return HF export dtype overrides for intrinsically-fp32 GDN tensors."""
+         return forced_gated_delta_net_fp32_dtype_mapping(state_dict)
+-

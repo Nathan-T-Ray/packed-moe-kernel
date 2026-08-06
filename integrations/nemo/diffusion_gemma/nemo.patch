@@ -1,0 +1,249 @@
+diff --git a/nemo_automodel/components/models/diffusion_gemma/__init__.py b/nemo_automodel/components/models/diffusion_gemma/__init__.py
+index 8a18b6b..3d57f21 100644
+--- a/nemo_automodel/components/models/diffusion_gemma/__init__.py
++++ b/nemo_automodel/components/models/diffusion_gemma/__init__.py
+@@ -27,5 +27,6 @@ from transformers.models.diffusion_gemma.configuration_diffusion_gemma import (
+     DiffusionGemmaTextConfig as DiffusionGemmaTextConfig,
+ )
+ 
+-__all__ = ["DiffusionGemmaConfig", "DiffusionGemmaTextConfig"]
++from .packed_experts import FrozenInt4ExpertsConfig
+ 
++__all__ = ["DiffusionGemmaConfig", "DiffusionGemmaTextConfig", "FrozenInt4ExpertsConfig"]
+diff --git a/nemo_automodel/components/models/diffusion_gemma/fsdp.py b/nemo_automodel/components/models/diffusion_gemma/fsdp.py
+index b153db8..77b3406 100644
+--- a/nemo_automodel/components/models/diffusion_gemma/fsdp.py
++++ b/nemo_automodel/components/models/diffusion_gemma/fsdp.py
+@@ -92,7 +92,7 @@ def fully_shard_diffusion_gemma(module: nn.Module, mesh, mp_policy, offload_poli
+         The sharded module.
+     """
+     experts = getattr(getattr(module, "moe", None), "experts", None)
+-    if experts is not None:
++    if experts is not None and not getattr(experts, "_fsdp_skip", False):
+         # Shard the grouped experts on their own so they gather/reshard
+         # independently and DCP sees their global expert dimension.  The expert
+         # parameters are then excluded from the parent layer's FSDP unit per
+diff --git a/nemo_automodel/components/models/diffusion_gemma/layers.py b/nemo_automodel/components/models/diffusion_gemma/layers.py
+index eb32820..78726ea 100644
+--- a/nemo_automodel/components/models/diffusion_gemma/layers.py
++++ b/nemo_automodel/components/models/diffusion_gemma/layers.py
+@@ -58,9 +58,10 @@ from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
+ )
+ 
+ from nemo_automodel.components.models.common import BackendConfig
+-from nemo_automodel.components.models.gemma4_moe.model import Gemma4MoE
+ from nemo_automodel.components.moe.layers import MoEConfig
+ 
++from .packed_experts import FrozenInt4ExpertsConfig, build_diffusion_gemma_moe
++
+ # Leaf layers are reused directly from the released transformers diffusion_gemma
+ # implementation so the model tracks Google's release. ``DiffusionGemmaMLP`` is
+ # the reference's ``DiffusionGemmaText4MLP``. ``DiffusionGemmaRMSNorm`` /
+@@ -248,6 +249,7 @@ class DiffusionGemmaMoEDecoderLayer(nn.Module):
+         layer_idx: int,
+         moe_config: MoEConfig,
+         backend: BackendConfig,
++        packed_experts: FrozenInt4ExpertsConfig | None = None,
+     ):
+         super().__init__()
+         self.config = config
+@@ -267,7 +269,7 @@ class DiffusionGemmaMoEDecoderLayer(nn.Module):
+         self.post_feedforward_layernorm_2 = DiffusionGemmaRMSNorm(self.hidden_size, eps=config.rms_norm_eps)
+         self.pre_feedforward_layernorm_2 = DiffusionGemmaRMSNorm(self.hidden_size, eps=config.rms_norm_eps)
+ 
+-        self.moe = Gemma4MoE(moe_config, backend, config)
++        self.moe = build_diffusion_gemma_moe(moe_config, backend, config, packed_experts)
+ 
+         # Per-layer output scaling. Registered on every layer so DCP can always
+         # load it; ones (identity) when the checkpoint has no value.
+diff --git a/nemo_automodel/components/models/diffusion_gemma/model.py b/nemo_automodel/components/models/diffusion_gemma/model.py
+index 1e50185..7e30664 100644
+--- a/nemo_automodel/components/models/diffusion_gemma/model.py
++++ b/nemo_automodel/components/models/diffusion_gemma/model.py
+@@ -70,6 +70,7 @@ from .layers import (
+     DiffusionGemmaTextRotaryEmbedding,
+     _build_moe_config,
+ )
++from .packed_experts import FrozenInt4ExpertsConfig, normalize_frozen_int4_config
+ 
+ 
+ @dataclass
+@@ -126,10 +127,12 @@ class DiffusionGemmaBackbone(nn.Module):
+         config: DiffusionGemmaTextConfig,
+         backend: BackendConfig,
+         moe_config: MoEConfig | None = None,
++        packed_experts: FrozenInt4ExpertsConfig | None = None,
+     ):
+         super().__init__()
+         self.config = config
+         self.backend = backend
++        self.packed_experts = packed_experts
+         self.padding_idx = getattr(config, "pad_token_id", None)
+         self.vocab_size = config.vocab_size
+         self.layer_types = config.layer_types
+@@ -144,7 +147,9 @@ class DiffusionGemmaBackbone(nn.Module):
+         )
+         self.layers = nn.ModuleDict(
+             {
+-                str(layer_idx): DiffusionGemmaMoEDecoderLayer(config, layer_idx, self.moe_config, backend)
++                str(layer_idx): DiffusionGemmaMoEDecoderLayer(
++                    config, layer_idx, self.moe_config, backend, packed_experts
++                )
+                 for layer_idx in range(config.num_hidden_layers)
+             }
+         )
+@@ -365,9 +370,10 @@ class DiffusionGemmaForBlockDiffusion(HFCheckpointingMixin, MoEFSDPSyncMixin, Pr
+         config: DiffusionGemmaConfig,
+         moe_config: "MoEConfig | None" = None,
+         backend: "BackendConfig | None" = None,
++        packed_experts: "FrozenInt4ExpertsConfig | dict[str, Any] | None" = None,
+         **kwargs: Any,
+     ) -> "DiffusionGemmaForBlockDiffusion":
+-        return cls(config, moe_config=moe_config, backend=backend, **kwargs)
++        return cls(config, moe_config=moe_config, backend=backend, packed_experts=packed_experts, **kwargs)
+ 
+     def __init__(
+         self,
+@@ -377,6 +383,7 @@ class DiffusionGemmaForBlockDiffusion(HFCheckpointingMixin, MoEFSDPSyncMixin, Pr
+         canvas_length: int | None = None,
+         self_conditioning: bool | None = None,
+         freeze_router: bool | None = None,
++        packed_experts: "FrozenInt4ExpertsConfig | dict[str, Any] | None" = None,
+         **kwargs: Any,
+     ):
+         reject_unsupported_tie_word_embeddings(type(self), config)
+@@ -400,6 +407,7 @@ class DiffusionGemmaForBlockDiffusion(HFCheckpointingMixin, MoEFSDPSyncMixin, Pr
+ 
+         super().__init__(config)
+         self.backend = backend or BackendConfig()
++        self.packed_experts = normalize_frozen_int4_config(packed_experts)
+         text_config = config.text_config
+         self.text_config = text_config
+         self.canvas_length = int(getattr(config, "canvas_length", 256))
+@@ -412,7 +420,9 @@ class DiffusionGemmaForBlockDiffusion(HFCheckpointingMixin, MoEFSDPSyncMixin, Pr
+         self.final_logit_softcapping = text_config.final_logit_softcapping
+         self.vocab_size = text_config.vocab_size
+ 
+-        self.model = DiffusionGemmaBackbone(text_config, self.backend, moe_config=moe_config)
++        self.model = DiffusionGemmaBackbone(
++            text_config, self.backend, moe_config=moe_config, packed_experts=self.packed_experts
++        )
+         self.lm_head = nn.Linear(text_config.hidden_size, text_config.vocab_size, bias=False)
+         self.tie_weights()
+ 
+@@ -429,6 +439,7 @@ class DiffusionGemmaForBlockDiffusion(HFCheckpointingMixin, MoEFSDPSyncMixin, Pr
+                 self.model.moe_config,
+                 self.backend,
+                 dtype=dtype_from_str(getattr(text_config, "torch_dtype", None), torch.bfloat16),
++                packed_experts=self.packed_experts,
+             )
+ 
+         if self.freeze_router:
+@@ -496,7 +507,7 @@ class DiffusionGemmaForBlockDiffusion(HFCheckpointingMixin, MoEFSDPSyncMixin, Pr
+         with buffer_device:
+             for layer in self.model.layers.values():
+                 layer.moe.init_weights(buffer_device)
+-        cast_model_to_dtype(self, dtype)
++        cast_model_to_dtype(self, dtype, skip_modules=("experts",) if self.packed_experts is not None else ())
+ 
+     def _softcap_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
+         logits = self.lm_head(hidden_states).to(torch.float32)
+diff --git a/nemo_automodel/components/models/diffusion_gemma/state_dict_adapter.py b/nemo_automodel/components/models/diffusion_gemma/state_dict_adapter.py
+index 1959203..abe67d7 100644
+--- a/nemo_automodel/components/models/diffusion_gemma/state_dict_adapter.py
++++ b/nemo_automodel/components/models/diffusion_gemma/state_dict_adapter.py
+@@ -53,6 +53,8 @@ from nemo_automodel.components.models.common import BackendConfig
+ from nemo_automodel.components.moe import state_dict_utils
+ from nemo_automodel.components.moe.layers import MoEConfig
+ 
++from .packed_experts import PACKED_BUFFER_NAMES, FrozenInt4ExpertsConfig
++
+ # HF checkpoint prefix for the shared transformer stack ("decoder" framing).
+ _DECODER_PREFIX = "model.decoder."
+ # Native prefix for the single shared stack.
+@@ -78,11 +80,13 @@ class DiffusionGemmaStateDictAdapter(StateDictAdapter):
+         moe_config: MoEConfig,
+         backend: BackendConfig,
+         dtype: torch.dtype = torch.float32,
++        packed_experts: FrozenInt4ExpertsConfig | None = None,
+     ):
+         self.config = config
+         self.moe_config = moe_config
+         self.backend = backend
+         self.dtype = dtype
++        self.packed_experts = packed_experts
+ 
+     # ------------------------------------------------------------------
+     # HF -> NeMo
+@@ -106,6 +110,7 @@ class DiffusionGemmaStateDictAdapter(StateDictAdapter):
+             rank = None
+ 
+         expert_buffers: dict[str, dict[str, torch.Tensor]] = defaultdict(dict)
++        packed_buffers: dict[str, dict[str, torch.Tensor]] = defaultdict(dict)
+         state_dict: dict[str, Any] = {}
+         embed_weight: torch.Tensor | None = None
+ 
+@@ -120,6 +125,20 @@ class DiffusionGemmaStateDictAdapter(StateDictAdapter):
+             else:
+                 native_key = key
+ 
++            packed_match = re.search(
++                r"(layers\.\d+)(?:\.moe)?\.experts\.(w13_packed|w2_packed|w13_scales|w2_scales)$",
++                native_key,
++            )
++            if packed_match:
++                if self.packed_experts is None:
++                    raise RuntimeError(
++                        "Checkpoint contains native packed experts, but packed_experts is not configured."
++                    )
++                layer_path, buffer_name = packed_match.groups()
++                packed_buffers[layer_path][buffer_name] = value
++                state_dict[f"model.{layer_path}.moe.experts.{buffer_name}"] = value
++                continue
++
+             # --- Router keys: router.{proj.weight,scale,per_expert_scale} ---
+             router_match = re.search(r"(layers\.\d+)\.router\.(proj\.weight|scale|per_expert_scale)$", native_key)
+             if router_match:
+@@ -138,6 +157,11 @@ class DiffusionGemmaStateDictAdapter(StateDictAdapter):
+             expert_match = re.search(r"(layers\.\d+)\.experts\.(gate_up_proj|down_proj)$", native_key)
+             if expert_match:
+                 layer_path = expert_match.group(1)
++                if self.packed_experts is not None:
++                    raise RuntimeError(
++                        "Dense expert tensors cannot be loaded when packed_experts is configured; "
++                        "convert the checkpoint to native packed buffers first."
++                    )
+                 expert_buffers[layer_path][expert_match.group(2)] = value
+                 continue
+ 
+@@ -147,6 +171,11 @@ class DiffusionGemmaStateDictAdapter(StateDictAdapter):
+             # --- Pass-through (attn, mlp, norms, layer_scalar, embed, self_cond) ---
+             state_dict[native_key] = value
+ 
++        for layer_path, tensors in packed_buffers.items():
++            missing = set(PACKED_BUFFER_NAMES) - tensors.keys()
++            if missing:
++                raise RuntimeError(f"Incomplete packed expert buffers for {layer_path}: missing {sorted(missing)}.")
++
+         # A PEFT/LoRA checkpoint carries only adapter tensors (lora_A/lora_B); the
+         # frozen base — including the tied embedding/lm_head — is loaded separately
+         # from the pretrained model, so an adapter-only state dict has no embedding
+@@ -263,6 +292,9 @@ class DiffusionGemmaStateDictAdapter(StateDictAdapter):
+         hf_state_dict: dict[str, Any] = {}
+ 
+         for fqn, tensor in state_dict.items():
++            if any(f".moe.experts.{name}" in fqn for name in PACKED_BUFFER_NAMES):
++                hf_state_dict[fqn] = tensor
++                continue
+             # lm_head is tied to the embedding; the checkpoint omits it.
+             if fqn == "lm_head.weight":
+                 continue
+@@ -322,6 +354,8 @@ class DiffusionGemmaStateDictAdapter(StateDictAdapter):
+             return []
+         if fqn == "lm_head.weight":
+             return []
++        if any(f".moe.experts.{name}" in fqn for name in PACKED_BUFFER_NAMES):
++            return [(fqn, tensor)]
+ 
+         gate_match = re.search(r"(layers\.\d+)\.moe\.gate\.(proj\.weight|scale)$", fqn)
+         if gate_match:

@@ -1,0 +1,74 @@
+{
+  "schema": "packed_moe.validation_campaign.v1",
+  "seed": 42,
+  "tolerances": {
+    "forward_atol": 0.05,
+    "forward_rtol": 0.02,
+    "gradient_relative_l2": 0.01
+  },
+  "implementations": [
+    {
+      "id": "packed-w4",
+      "command": [
+        "python",
+        "-m",
+        "tools.validation.packed_worker"
+      ],
+      "quantization_format": "signed-symmetric-w4-group64",
+      "packed_checkpoint": "/absolute/path/to/Qwen3-30B-A3B-packed-w4-g64",
+      "layer": 0,
+      "gpu_index": 0,
+      "timeout_seconds": 7200
+    },
+    {
+      "id": "experts4bit-0.6.3",
+      "competitor": "e4b",
+      "quantization_format": "bitsandbytes-nf4-block64",
+      "gpu_index": 1,
+      "timeout_seconds": 7200
+    },
+    {
+      "id": "woct-fast-lora",
+      "competitor": "woct",
+      "quantization_format": "bitsandbytes-nf4-block64",
+      "gpu_index": 1,
+      "timeout_seconds": 7200
+    }
+  ],
+  "cases": [
+    {
+      "id": "qwen3-30b-t256-balanced",
+      "tokens": 256,
+      "num_experts": 128,
+      "hidden_size": 2048,
+      "intermediate_size": 768,
+      "top_k": 8,
+      "routing": "balanced",
+      "lora_rank": 4,
+      "lora_scale": 0.5
+    },
+    {
+      "id": "qwen3-30b-t1024-skewed",
+      "tokens": 1024,
+      "num_experts": 128,
+      "hidden_size": 2048,
+      "intermediate_size": 768,
+      "top_k": 8,
+      "routing": "skewed",
+      "lora_rank": 4,
+      "lora_scale": 0.5
+    }
+  ],
+  "comparisons": [
+    {
+      "left": "packed-w4",
+      "right": "experts4bit-0.6.3",
+      "scope": "cross_format_system_comparison"
+    },
+    {
+      "left": "packed-w4",
+      "right": "woct-fast-lora",
+      "scope": "cross_format_system_comparison"
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=80", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "packed-moe"
+version = "0.1.0"
+description = "Direct backward through frozen signed-W4 Marlin MoE experts"
+readme = "README.md"
+requires-python = "==3.12.*"
+license = { file = "LICENSE" }
+authors = [{ name = "Nathan Ray" }]
+keywords = ["mixture-of-experts", "quantization", "triton", "qlora", "marlin"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "License :: OSI Approved :: Apache Software License",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+  "torch==2.11.0; platform_system == 'Linux' and platform_machine == 'x86_64'",
+  "triton==3.6.0; platform_system == 'Linux' and platform_machine == 'x86_64'",
+  "vllm==0.20.0; platform_system == 'Linux' and platform_machine == 'x86_64'",
+]
+
+[project.optional-dependencies]
+checkpoint = [
+  "huggingface-hub>=0.34,<2",
+  "safetensors>=0.5,<1",
+]
+test = [
+  "pytest>=8.4,<9",
+]
+
+[project.urls]
+Homepage = "https://github.com/Nathan-T-Ray/packed-moe"
+Repository = "https://github.com/Nathan-T-Ray/packed-moe"
+Issues = "https://github.com/Nathan-T-Ray/packed-moe/issues"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["packed_moe*"]
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+testpaths = ["tests"]
+pythonpath = [".", "src"]
+markers = [
+  "cuda: requires a CUDA GPU and the pinned runtime",
+  "integration: requires the matching NeMo AutoModel integration",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]

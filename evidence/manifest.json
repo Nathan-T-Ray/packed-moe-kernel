@@ -1,0 +1,115 @@
+{
+  "schema": "packed_moe.evidence_manifest.v1",
+  "release": "v0.1.0",
+  "models": [
+    {
+      "id": "diffusiongemma-26b-a4b-it",
+      "repository": "google/diffusiongemma-26B-A4B-it",
+      "revision": "0f28bc42f588fbd8f71e08102b1c3960298a1358"
+    },
+    {
+      "id": "qwen3-30b-a3b",
+      "repository": "Qwen/Qwen3-30B-A3B",
+      "revision": "ad44e777bcd18fa416d9da3bd8f70d33ebb85d39"
+    },
+    {
+      "id": "qwen3.6-35b-a3b",
+      "repository": "Qwen/Qwen3.6-35B-A3B",
+      "revision": "995ad96eacd98c81ed38be0c5b274b04031597b0"
+    }
+  ],
+  "tested_runtime": {
+    "operating_system": "Linux x86-64 (glibc 2.35)",
+    "gpu": "NVIDIA GeForce RTX 3090 Ti",
+    "compute_capability": "8.6",
+    "python": "3.12.13",
+    "cuda_runtime": "13.0",
+    "torch": "2.11.0+cu130",
+    "triton": "3.6.0",
+    "vllm": "0.20.0"
+  },
+  "source_receipts": [
+    {
+      "id": "diffusiongemma-packed-tensor-manifest",
+      "sha256": "0c33b75dfd3722cbc1c1eb004e62a507c5ff130406c76c4d4098edf65f85b322",
+      "supports": [
+        "observations/model_footprints.json"
+      ]
+    },
+    {
+      "id": "diffusiongemma-real-shape-kernel-ab",
+      "sha256": "f7531ba2d9eaa1a5b213471d7bc776174c4dfbe6d2d516d4daf098c9bcf32034",
+      "supports": [
+        "observations/diffusiongemma_kernel_ab.json"
+      ]
+    },
+    {
+      "id": "diffusiongemma-eight-arm-completion-aggregate",
+      "sha256": "b9e5e2154de9ccdee5363bc0c030f6a9264181e7d8715d666aa0dc22847c96ce",
+      "supports": [
+        "observations/endurance.json"
+      ]
+    },
+    {
+      "id": "qwen3-full-step-fit-gate",
+      "sha256": "dcd6b53ed33c216a1682ed3667cb86483098c8ce3fa1e57b2b1d0756a50e87d3",
+      "supports": [
+        "observations/model_footprints.json"
+      ]
+    },
+    {
+      "id": "qwen3-microbenchmark-manifest",
+      "sha256": "abebfb3589f868ff5cb9e68425d0884c732286367e328a7dc69500365a682479",
+      "supports": [
+        "observations/qwen3_microbench.json"
+      ]
+    },
+    {
+      "id": "qwen3-fp32-oracle-sweep",
+      "sha256": "e3e52f06d947aa4a1d906679e83495c141a97ddb0b75dd19ff7a9d283208be31",
+      "supports": [
+        "observations/qwen3_oracle.json"
+      ]
+    },
+    {
+      "id": "qwen3-1000-step-endurance-summary",
+      "sha256": "48e6b24e9e9fc6aea4d64811414570f718ba31e92ba74f5dfeccfa6e916edf7f",
+      "supports": [
+        "observations/endurance.json"
+      ]
+    },
+    {
+      "id": "qwen3.6-packed-tensor-manifest",
+      "sha256": "64d4ece5a3ec7d5268974916b728ba8660f9f900574a37861171059531567cb8",
+      "supports": [
+        "observations/model_footprints.json"
+      ]
+    },
+    {
+      "id": "qwen3.6-seq512-fit-gate",
+      "sha256": "96ec2b019c880c58371570ab849e3fd718c75c2a3d5589a3c09d1b4b0c59e822",
+      "supports": [
+        "observations/model_footprints.json"
+      ]
+    },
+    {
+      "id": "qwen3.6-microbenchmark-manifest",
+      "sha256": "558768198926ca481a3c6b4b009289ada6b460eb49e00c755b05e21f07deba28",
+      "supports": []
+    }
+  ],
+  "public_observations": [
+    "observations/model_footprints.json",
+    "observations/diffusiongemma_kernel_ab.json",
+    "observations/qwen3_microbench.json",
+    "observations/qwen3_oracle.json",
+    "observations/endurance.json"
+  ],
+  "generated_outputs": [
+    "observations/qwen3_microbench.csv",
+    "figures/memory-footprint.svg",
+    "figures/qwen3-speedup.svg",
+    "figures/oracle-accuracy.svg",
+    "MANIFEST.sha256"
+  ]
+}

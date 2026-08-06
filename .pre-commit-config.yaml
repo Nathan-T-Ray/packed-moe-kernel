@@ -1,0 +1,13 @@
+repos:
+  - repo: local
+    hooks:
+      - id: repository-policy
+        name: repository policy
+        entry: python3 scripts/check_repository.py --root .
+        language: system
+        pass_filenames: false
+      - id: compile-python
+        name: compile Python sources
+        entry: python3 -m compileall -q src tools integrations tests
+        language: system
+        pass_filenames: false
