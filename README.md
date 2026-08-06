@@ -4,7 +4,7 @@
 
 PackedMoE is a training kernel for sparse mixture-of-experts models whose expert weights stay frozen in signed, group-64 W4 Marlin storage. Marlin handles the forward pass. A custom Triton backward reads the same packed weights, reconstructs small tiles in registers, and returns the hidden-state and selected routing-weight gradients needed by the trainable parts of the model.
 
-The important part is what does *not* happen: backward never expands the complete expert bank into BF16. On models where the experts dominate parameter memory, that turns a training configuration that cannot reside on a 24 GiB card into one that can.
+Backward never expands the complete expert bank into BF16. On models where the experts dominate parameter memory, that turns a training configuration that cannot reside on a 24 GiB card into one that can.
 
 ## Results
 
